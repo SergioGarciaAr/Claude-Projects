@@ -119,6 +119,18 @@ bql import --symbol BTCUSDT --timeframe 1h --file mis_velas.csv
 El archivo debe tener las columnas `open, high, low, close, volume` y una columna temporal
 (`open_time`, `timestamp`, `time`, `date`...) en ISO-8601 o epoch (ms o s).
 
+### Importar desde `bybit_downloader.py`
+
+Si los datos se bajaron con el descargador independiente del proyecto (carpeta `data/` con
+`kline/`, `funding/` y `open_interest/`), se importan velas y funding en un solo paso:
+
+```bash
+bql import-downloader --source ~/Projects/bybit_data/data \
+    --symbols BTCUSDT ETHUSDT XRPUSDT SOLUSDT BNBUSDT --timeframe 1h
+```
+
+El open interest no lo usa el motor y se ignora.
+
 ### Datos sintéticos (solo para probar la lógica)
 
 ```bash
@@ -202,6 +214,24 @@ Evalúa cada estrategia, con los parámetros configurados y sin optimizarla por 
 segmento elegido de cada dataset disponible (los que faltan se omiten con un aviso). Genera
 `matrix.csv`, `consistency.csv` (fracción de mercados con resultado positivo, mediana y peor
 caso) y `report.html`. No usa el período de test.
+
+## Estrategia experimental `ml_baseline`
+
+Clasificador (regresión logística o gradient boosting) sobre rasgos OHLCV causales que
+estima la probabilidad de que el precio suba en `horizon` velas. Se reentrena en
+walk-forward dentro de la propia estrategia (purgando las etiquetas que se solapan con el
+bloque de predicción), de modo que toda señal es fuera de muestra. No entra en las listas
+por defecto: se pide por nombre.
+
+```bash
+pip install -e ".[ml]"     # scikit-learn
+bql markets --symbols BTCUSDT ETHUSDT XRPUSDT SOLUSDT BNBUSDT --timeframes 1h \
+    --strategies ml_baseline,donchian_breakout --segment validation
+bql backtest --symbol SOLUSDT --timeframe 1h --strategy ml_baseline --segment validation \
+    --params '{"model": "hgb", "horizon": 24}'
+```
+
+Parámetros en `configs/strategies.yaml` (`ml_baseline`). Los umbrales se fijan a priori.
 
 ## Informes
 

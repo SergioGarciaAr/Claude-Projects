@@ -57,6 +57,7 @@ class Category(StrEnum):
     VOLUME = "volume"
     TREND = "trend"
     INDICATOR = "indicator"
+    ML = "ml"
 
 
 class StrategyParams(BaseModel):
@@ -90,6 +91,8 @@ class Strategy(ABC):
     name: ClassVar[str] = "base"
     category: ClassVar[Category] = Category.INDICATOR
     description: ClassVar[str] = ""
+    #: Las estrategias experimentales no entran en las listas por defecto ("las diez").
+    experimental: ClassVar[bool] = False
     params_model: ClassVar[type[StrategyParams]] = StrategyParams
 
     def __init__(self, params: StrategyParams | dict[str, Any] | None = None, **kwargs: Any):

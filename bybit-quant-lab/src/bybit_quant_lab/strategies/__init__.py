@@ -1,4 +1,5 @@
-"""Estrategias registradas. Importar este paquete registra las diez estrategias."""
+"""Estrategias registradas. Importar este paquete registra las diez estrategias
+y la experimental ``ml_baseline``."""
 
 from bybit_quant_lab.strategies import (  # noqa: F401  (registro por efecto de importación)
     adx_di,
@@ -6,6 +7,7 @@ from bybit_quant_lab.strategies import (  # noqa: F401  (registro por efecto de 
     donchian_breakout,
     ema_crossover,
     macd_momentum,
+    ml_baseline,
     obv_trend,
     rsi_reversion,
     stoch_rsi,
