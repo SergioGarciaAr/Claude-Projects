@@ -183,14 +183,20 @@ def adaptive_walk_forward(
     cfg: AdaptiveConfig | None = None,
     selectors: tuple[str, ...] = SELECTORS,
     max_grid: int = 200,
+    through: Literal["validation", "test"] = "validation",
 ) -> dict[str, Any]:
-    """Walk-forward adaptativo de ``strategy`` con cada selector (solo train + validación)."""
+    """Walk-forward adaptativo de ``strategy`` con cada selector.
+
+    Por defecto solo usa train + validación. ``through="test"`` extiende las ventanas hasta el
+    final del test; reservado a la evaluación final única de una selección ya congelada
+    (``scripts/final_test_donchian_4h.py``), que registra el uso con ``guard_final_test``.
+    """
     cfg = cfg or AdaptiveConfig()
     grid = param_grid(space, max_grid)
-    usable = research.segments["validation"].end_pos + 1
+    usable = research.segments[through].end_pos + 1
     index = pd.DatetimeIndex(research.data.index)
     full = research.segments["train"].__class__(
-        "train+validation", 0, usable - 1, index[0], index[usable - 1]
+        f"hasta_{through}", 0, usable - 1, index[0], index[usable - 1]
     )
     cands = [research.strategy_candidate(strategy, p) for p in grid]
     rets = np.zeros((len(cands), len(index)))
