@@ -78,3 +78,26 @@ def test_cli_import_downloader(tmp_path: Path, capsys: pytest.CaptureFixture[str
     assert main([*args, "--symbols", "bnbusdt", "--timeframe", "1h"]) == 0
     assert "BNBUSDT 1h: 300 velas" in capsys.readouterr().out
     assert main([*args, "--symbols", "XRPUSDT", "--timeframe", "1h"]) == 1
+
+
+def test_downloader_extras_alignment(tmp_path: Path) -> None:
+    from bybit_quant_lab.data.project_downloader import downloader_extras
+
+    src = tmp_path / "src"
+    ts = _write_downloader_files(src, "ETHUSDT")
+    oits = pd.date_range("2024-01-01", periods=300, freq="1h", tz="UTC")
+    (src / "open_interest").mkdir()
+    pd.DataFrame(
+        {"timestamp": _ms(oits).astype("int64"), "open_interest": np.arange(300.0)}
+    ).to_parquet(src / "open_interest" / "ETHUSDT_1h.parquet", index=False)
+    rates = pd.read_parquet(src / "funding" / "ETHUSDT_hist.parquet")
+    rates["funding_rate"] = np.arange(len(rates), dtype=float)
+    rates.to_parquet(src / "funding" / "ETHUSDT_hist.parquet", index=False)
+    ex = downloader_extras(src, "ETHUSDT", "1h", ts)
+    # Funding liquidado a las 08:00 rige desde la vela de las 08:00, no antes.
+    assert ex.loc[pd.Timestamp("2024-01-01 07:00", tz="UTC"), "funding_rate"] == 0
+    assert ex.loc[pd.Timestamp("2024-01-01 08:00", tz="UTC"), "funding_rate"] == 1
+    # Open interest desplazado una vela adicional.
+    assert np.isnan(ex["open_interest"].iloc[0])
+    assert ex["open_interest"].iloc[10] == 9
+    assert downloader_extras(tmp_path / "vacio", "ETHUSDT", "1h", ts).columns.empty

@@ -26,7 +26,7 @@ import pandas as pd
 
 from bybit_quant_lab.config.loader import load_config, load_strategy_params
 from bybit_quant_lab.data.downloader import load_funding
-from bybit_quant_lab.data.project_downloader import import_from_downloader
+from bybit_quant_lab.data.project_downloader import downloader_extras, import_from_downloader
 from bybit_quant_lab.data.storage import dataset_path, load_dataset
 from bybit_quant_lab.timeframes import timeframe_minutes
 from bybit_quant_lab.validation.benchmarks import buy_and_hold
@@ -46,6 +46,11 @@ PRESETS: dict[str, list[dict[str, Any]]] = {
         for m, h, t in itertools.product(["logreg", "hgb"], [24, 72], [0.05, 0.10])
     ],
 }
+# Efecto de los rasgos de funding y open interest: mismas variantes con y sin ellos.
+PRESETS["features"] = [
+    {"model": m, "horizon_h": h, "threshold": 0.10, "features": f}
+    for m, h, f in itertools.product(["logreg", "hgb"], [24, 72], ["ohlcv", "all"])
+]
 TRAIN_HOURS, RETRAIN_HOURS = 4000, 720
 KEYS = [
     "net_profit_pct",
@@ -76,8 +81,12 @@ def variant_params(v: dict[str, Any], timeframe: str) -> tuple[str, dict[str, An
         "horizon": max(1, round(v["horizon_h"] / bar_h)),
         "train_bars": max(200, round(TRAIN_HOURS / bar_h)),
         "retrain_every": max(1, round(RETRAIN_HOURS / bar_h)),
+        "use_funding": v.get("features") == "all",
+        "use_open_interest": v.get("features") == "all",
     }
     tag = f"{v['model']}_h{v['horizon_h']}h_t{v['threshold']:.2f}"
+    if "features" in v:
+        tag += f"_{v['features']}"
     return tag, params
 
 
@@ -116,6 +125,11 @@ def main() -> int:
             print(f"  datos inválidos, se omite {symbol} {timeframe}", file=sys.stderr)
             continue
         df = load_dataset(dataset_path(cfg.data.data_dir, symbol, timeframe))
+        extras = downloader_extras(Path(args.source).expanduser(), symbol, timeframe, df.index)
+        if len(extras.columns):
+            df = df.join(extras)
+            cover = {c: f"{extras[c].notna().mean():.1%}" for c in extras.columns}
+            print(f"  rasgos extra (cobertura): {cover}")
         funding = load_funding(cfg.data.data_dir, symbol)
         for v in PRESETS[args.preset]:
             tag, variant = variant_params(v, timeframe)

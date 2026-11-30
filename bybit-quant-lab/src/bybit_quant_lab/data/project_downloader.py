@@ -5,7 +5,9 @@ Ese descargador guarda (en ``<raíz>/``):
 - ``kline/<SYMBOL>_<intervalo Bybit>.parquet``: ``timestamp`` (ms UTC, apertura de la vela),
   ``datetime``, ``open, high, low, close, volume, turnover``.
 - ``funding/<SYMBOL>_hist.parquet``: ``timestamp`` (ms UTC), ``datetime``, ``funding_rate``.
-- ``open_interest/...``: no lo usa el motor (se ignora).
+- ``open_interest/<SYMBOL>_<5min|15min|30min|1h|4h|1d>.parquet``: ``timestamp``,
+  ``datetime``, ``open_interest``. El motor no lo usa; ``downloader_extras`` lo alinea como
+  rasgo opcional para estrategias (p. ej. ``ml_baseline``).
 
 Si no tenía ``pyarrow`` los archivos son ``.csv`` con las mismas columnas.
 
@@ -60,6 +62,60 @@ def kline_source(source_dir: Path, symbol: str, timeframe: str) -> Path | None:
 def funding_source(source_dir: Path, symbol: str) -> Path | None:
     """Archivo de funding del descargador (o ``None`` si no existe)."""
     return _find(Path(source_dir) / "funding" / f"{symbol.upper()}_hist")
+
+
+OI_INTERVALS = {"5m": "5min", "15m": "15min", "30m": "30min", "1h": "1h", "4h": "4h", "1d": "1d"}
+
+
+def open_interest_source(source_dir: Path, symbol: str, timeframe: str) -> Path | None:
+    """Archivo de open interest del descargador para ``timeframe`` (o ``None``)."""
+    it = OI_INTERVALS.get(validate_timeframe(timeframe))
+    return _find(Path(source_dir) / "open_interest" / f"{symbol.upper()}_{it}") if it else None
+
+
+def _ts_series(path: Path, column: str) -> pd.Series:
+    raw = _read(path)
+    if "timestamp" not in raw.columns or column not in raw.columns:
+        raise ValueError(f"{path}: se esperaban columnas 'timestamp' y '{column}'")
+    idx = pd.DatetimeIndex(pd.to_datetime(raw["timestamp"].astype("int64"), unit="ms", utc=True))
+    s = pd.Series(raw[column].astype("float64").to_numpy(), index=idx, name=column)
+    return s[~s.index.duplicated(keep="last")].sort_index()
+
+
+def align_backward(series: pd.Series, index: pd.DatetimeIndex, lag_bars: int = 0) -> pd.Series:
+    """Último valor con marca ``<=`` apertura de cada vela, desplazado ``lag_bars`` velas.
+
+    Sin anticipación: el valor asignado a la vela con apertura ``t`` se publicó en ``t`` o
+    antes, por lo que se conoce al cierre de la vela.
+    """
+    left = pd.DataFrame({"t": index.as_unit("ns")})
+    right = pd.DataFrame(
+        {"t": pd.DatetimeIndex(series.index).as_unit("ns"), "v": series.to_numpy(float)}
+    ).sort_values("t")
+    merged = pd.merge_asof(left, right, on="t", direction="backward")
+    out = pd.Series(merged["v"].to_numpy(), index=index, name=series.name)
+    return out.shift(lag_bars) if lag_bars else out
+
+
+def downloader_extras(
+    source_dir: Path, symbol: str, timeframe: str, index: pd.DatetimeIndex
+) -> pd.DataFrame:
+    """Columnas opcionales ``funding_rate`` y ``open_interest`` alineadas a ``index``.
+
+    - ``funding_rate``: última tasa liquidada con marca ``<=`` apertura de la vela.
+    - ``open_interest``: se desplaza una vela adicional por prudencia, porque la marca del
+      endpoint puede referirse al inicio del intervalo agregado.
+
+    Solo se incluyen las columnas cuyos archivos existen.
+    """
+    out = pd.DataFrame(index=index)
+    fsrc = funding_source(source_dir, symbol)
+    if fsrc is not None:
+        out["funding_rate"] = align_backward(_ts_series(fsrc, "funding_rate"), index)
+    osrc = open_interest_source(source_dir, symbol, timeframe)
+    if osrc is not None:
+        out["open_interest"] = align_backward(_ts_series(osrc, "open_interest"), index, lag_bars=1)
+    return out
 
 
 def import_funding_file(path: Path, symbol: str, data_dir: Path) -> tuple[Path, int]:

@@ -115,3 +115,39 @@ def test_runs_in_engine(synth: pd.DataFrame) -> None:
     res = run_backtest(synth, sig, AppConfig(), "BTCUSDT", "1h")
     assert len(res.trades) > 0
     assert np.isfinite(res.equity["equity"]).all()
+
+
+def _with_extras(data: pd.DataFrame) -> pd.DataFrame:
+    rng = np.random.default_rng(3)
+    out = data.copy()
+    fr = pd.Series(rng.normal(1e-4, 5e-5, len(out)), index=out.index)
+    out["funding_rate"] = fr.where(out.index.hour % 8 == 0).ffill()
+    out["open_interest"] = 1e5 * np.exp(np.cumsum(rng.normal(0, 0.01, len(out))))
+    return out
+
+
+def test_extra_features_added_and_causal(synth: pd.DataFrame) -> None:
+    data = _with_extras(synth)
+    full = build_features(data)
+    assert {"funding", "funding_z_720", "oi_chg_24", "oi_price_div_24"} <= set(full.columns)
+    pd.testing.assert_frame_equal(full.iloc[:1500], build_features(data.iloc[:1500]))
+    base = build_features(data, use_funding=False, use_open_interest=False)
+    assert "funding" not in base.columns and "oi_chg_1" not in base.columns
+
+
+def test_constant_funding_does_not_drop_rows(synth: pd.DataFrame) -> None:
+    data = synth.assign(funding_rate=1e-4)
+    f = build_features(data, use_open_interest=False)
+    assert f["funding_z_720"].iloc[800:].eq(0).all()
+
+
+def test_extras_no_lookahead_truncation(synth: pd.DataFrame) -> None:
+    data = _with_extras(synth)
+    strat = create_strategy("ml_baseline", FAST)
+    full = strat.generate_signals(data)
+    pd.testing.assert_frame_equal(full.iloc[:1700], strat.generate_signals(data.iloc[:1700]))
+    assert not full.equals(
+        create_strategy(
+            "ml_baseline", {**FAST, "use_funding": False, "use_open_interest": False}
+        ).generate_signals(data)
+    )

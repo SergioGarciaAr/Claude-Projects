@@ -45,11 +45,28 @@ class MLBaselineParams(StrategyParams):
     retrain_every: int = Field(720, ge=1)
     max_train_bars: int | None = Field(None, ge=200)
     take_profit_r: float | None = Field(None, gt=0, le=50)
+    use_funding: bool = True
+    use_open_interest: bool = True
     seed: int = 0
 
 
-def build_features(data: pd.DataFrame) -> pd.DataFrame:
-    """Rasgos causales: cada fila usa solo información disponible al cierre de esa vela."""
+def _zscore(x: pd.Series, window: int, min_periods: int | None = None) -> pd.Series:
+    """Z-score móvil; 0 donde la desviación es nula (serie constante), NaN en calentamiento."""
+    roll = x.rolling(window, min_periods=min_periods)
+    std = roll.std()
+    z = (x - roll.mean()) / std
+    return z.where(std != 0, 0.0)
+
+
+def build_features(
+    data: pd.DataFrame, use_funding: bool = True, use_open_interest: bool = True
+) -> pd.DataFrame:
+    """Rasgos causales: cada fila usa solo información disponible al cierre de esa vela.
+
+    Si ``data`` trae las columnas opcionales ``funding_rate`` (última tasa liquidada) u
+    ``open_interest`` (ya alineadas sin anticipación, ver ``data.project_downloader``), se
+    añaden rasgos de funding y de open interest. Sin esas columnas solo hay rasgos OHLCV.
+    """
     c, v = data["close"], data["volume"]
     logc = pd.Series(np.log(c.to_numpy(float)), index=c.index)
     r1 = logc.diff()
@@ -69,6 +86,20 @@ def build_features(data: pd.DataFrame) -> pd.DataFrame:
     hour = pd.DatetimeIndex(data.index).hour.to_numpy()
     f["hour_sin"] = np.sin(2 * np.pi * hour / 24)
     f["hour_cos"] = np.cos(2 * np.pi * hour / 24)
+    if use_funding and "funding_rate" in data.columns:
+        fr = data["funding_rate"].astype("float64")
+        f["funding"] = fr * 1e4  # en puntos básicos
+        f["funding_mean_168"] = fr.rolling(168, min_periods=24).mean() * 1e4
+        f["funding_z_720"] = _zscore(fr, 720, min_periods=168)
+    if use_open_interest and "open_interest" in data.columns:
+        loi = pd.Series(
+            np.log(data["open_interest"].astype("float64").where(lambda x: x > 0).to_numpy()),
+            index=data.index,
+        )
+        for k in (1, 4, 24):
+            f[f"oi_chg_{k}"] = loi.diff(k)
+        f["oi_z_168"] = _zscore(loi, 168)
+        f["oi_price_div_24"] = f["oi_chg_24"] - f["ret_24"]
     return f.replace([np.inf, -np.inf], np.nan)
 
 
@@ -150,7 +181,7 @@ class MLBaselineStrategy(Strategy):
         """Probabilidad de subida fuera de muestra para cada vela."""
         p = self.params
         return walk_forward_proba(
-            build_features(data),
+            build_features(data, p.use_funding, p.use_open_interest),
             build_labels(data["close"], p.horizon),
             model=p.model,
             horizon=p.horizon,
