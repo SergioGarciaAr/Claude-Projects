@@ -17,9 +17,13 @@ def register(cls: type[Strategy]) -> type[Strategy]:
     return cls
 
 
-def available_strategies() -> list[str]:
-    """Nombres de estrategias registradas, en orden de registro."""
-    return list(_REGISTRY)
+def available_strategies(include_experimental: bool = False) -> list[str]:
+    """Nombres de estrategias registradas, en orden de registro.
+
+    Por defecto excluye las experimentales (p. ej. ``ml_baseline``), de modo que las
+    comparaciones por defecto siguen usando las diez estrategias clásicas.
+    """
+    return [n for n, c in _REGISTRY.items() if include_experimental or not c.experimental]
 
 
 def get_strategy_class(name: str) -> type[Strategy]:

@@ -24,6 +24,7 @@ from bybit_quant_lab.config.models import AppConfig
 from bybit_quant_lab.data.bybit_client import BybitAPIError, BybitPublicClient
 from bybit_quant_lab.data.downloader import download_funding, download_ohlcv, load_funding
 from bybit_quant_lab.data.importers import import_ohlcv
+from bybit_quant_lab.data.project_downloader import import_from_downloader
 from bybit_quant_lab.data.storage import (
     data_hash,
     dataset_path,
@@ -150,7 +151,7 @@ def _print_metrics(m: dict[str, Any]) -> None:
 # ----------------------------------------------------------------------------- órdenes
 def cmd_list(args: argparse.Namespace) -> int:
     """Lista las estrategias registradas."""
-    for name in available_strategies():
+    for name in available_strategies(include_experimental=True):
         cls = get_strategy_class(name)
         print(f"{name:<22} [{cls.category.value:<9}] {cls.description}")
     return 0
@@ -225,6 +226,34 @@ def cmd_import(args: argparse.Namespace) -> int:
     )
     print(f"Importado en {path}: {rep.rows} velas; válido={rep.is_valid}; avisos={rep.issues}")
     return 0
+
+
+def cmd_import_downloader(args: argparse.Namespace) -> int:
+    """Importa velas y funding desde la carpeta de datos de ``bybit_downloader.py``."""
+    cfg = _load_cfg(args)
+    code = 0
+    for symbol in args.symbols:
+        for tf in args.timeframe:
+            try:
+                s = import_from_downloader(
+                    Path(args.source).expanduser(),
+                    symbol,
+                    tf,
+                    cfg.data.data_dir,
+                    funding=not args.no_funding,
+                )
+            except FileNotFoundError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                code = 1
+                continue
+            fund = f"{s.funding_rows} tasas" if s.funding_path else "sin funding"
+            print(
+                f"{s.symbol} {tf}: {s.report.rows} velas; válido={s.report.is_valid}; "
+                f"{fund}; avisos={s.report.issues}"
+            )
+            if not s.report.is_valid:
+                code = 1
+    return code
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
@@ -603,6 +632,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--log-level", default=None)
     sub = p.add_subparsers(dest="command", required=True)
     tfs = list(TIMEFRAMES)
+    strategy_names = available_strategies(include_experimental=True)
 
     def sym(sp: argparse.ArgumentParser, multi_tf: bool = False) -> None:
         sp.add_argument("--symbol", required=True, type=str.upper)
@@ -635,13 +665,22 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--time-column")
     sp.set_defaults(func=cmd_import)
 
+    sp = sub.add_parser(
+        "import-downloader", help="Importa velas y funding de la carpeta de bybit_downloader.py"
+    )
+    sp.add_argument("--source", required=True, help="Carpeta data/ del descargador")
+    sp.add_argument("--symbols", nargs="+", required=True, type=str.upper)
+    sp.add_argument("--timeframe", nargs="+", required=True, choices=tfs)
+    sp.add_argument("--no-funding", action="store_true", help="No importar el funding")
+    sp.set_defaults(func=cmd_import_downloader)
+
     sp = sub.add_parser("validate-data", help="Valida un dataset local")
     sym(sp)
     sp.set_defaults(func=cmd_validate)
 
     sp = sub.add_parser("backtest", help="Backtest de una estrategia con informe")
     sym(sp)
-    sp.add_argument("--strategy", required=True, choices=available_strategies())
+    sp.add_argument("--strategy", required=True, choices=strategy_names)
     sp.add_argument("--params", help="JSON con parámetros que sobrescriben el YAML")
     sp.add_argument("--segment", default="train", choices=["train", "validation", "full"])
     sp.add_argument("--out")
@@ -662,14 +701,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("walkforward", help="Walk-forward con optimización por ventana")
     sym(sp)
-    sp.add_argument("--strategy", required=True, choices=available_strategies())
+    sp.add_argument("--strategy", required=True, choices=strategy_names)
     sp.add_argument("--grid", help="JSON {param: [valores]} (por defecto, de strategies.yaml)")
     sp.add_argument("--out")
     sp.set_defaults(func=cmd_walkforward)
 
     sp = sub.add_parser("sensitivity", help="Sensibilidad de parámetros (train o validación)")
     sym(sp)
-    sp.add_argument("--strategy", required=True, choices=available_strategies())
+    sp.add_argument("--strategy", required=True, choices=strategy_names)
     sp.add_argument("--grid")
     sp.add_argument("--segment", default="train", choices=["train", "validation"])
     sp.add_argument("--out")

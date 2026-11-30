@@ -146,6 +146,23 @@ strategies:
     volume_window: 50
     max_rel_volume: 1.5
     min_rel_volume: 1.5
+  # Experimental: no entra en las listas por defecto; se pide con --strategy/--strategies.
+  # Umbrales fijados a priori (no optimizar sobre test). Requiere pip install -e ".[ml]".
+  ml_baseline:
+    atr_period: 14
+    stop_atr_mult: 2.0
+    take_profit_r: null
+    trailing_atr_mult: null
+    max_holding_bars: null
+    cooldown_bars: 0
+    allow_short: true
+    model: logreg            # logreg | hgb
+    horizon: 4               # velas hacia adelante de la etiqueta
+    threshold: 0.05          # entra si |p - 0.5| >= threshold
+    train_bars: 4000         # velas mínimas antes de la primera predicción
+    retrain_every: 720       # reentrenamiento walk-forward (720 velas = 30 días en 1h)
+    max_train_bars: null     # null = ventana expansiva
+    seed: 0
 
 # Combinaciones evaluadas por 'bql compare'. Pesos y redundancia se ajustan solo con
 # entrenamiento; el umbral de weighted_vote se elige con validación.

@@ -54,7 +54,8 @@ def workspace(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 def test_list_and_validate(workspace: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main([*_base(workspace), "list-strategies"]) == 0
-    assert len(capsys.readouterr().out.strip().splitlines()) == 10
+    # Diez estrategias clásicas más la experimental ml_baseline.
+    assert len(capsys.readouterr().out.strip().splitlines()) == 11
     assert (
         main([*_base(workspace), "validate-data", "--symbol", "BTCUSDT", "--timeframe", "1h"]) == 0
     )
